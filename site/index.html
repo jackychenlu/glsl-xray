@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>glsl-xray</title>
+<meta name="description" content="glsl-xray is a shader viewer. Paste a GLSL fragment shader and every line shows a small picture of the value it holds. Pick a line for a large view, step through loop runs, read exact pixel numbers, spot NaN. It looks like films clipped to a white light box, with ten example shaders. Also: shader debugger, Shadertoy line preview.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans+Condensed:wght@500;700&family=Noto+Sans+TC:wght@400;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0f1416);--rail:light-dark(#c9d3d6,#232c30);--ink:light-dark(#11191c,#e9f0f1);--soft:light-dark(#55656b,#9fb0b5);--line:light-dark(#dfe6e8,#263034);--pick:light-dark(#fff0e6,#38231a);--mark:light-dark(#c93f06,#ff8a4f);--word:light-dark(#0a5d74,#7fd0e6);--num:light-dark(#8a4100,#f0b27d);--film:#070a0b;--bad:light-dark(#b3123f,#ff8fa9)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html{scroll-padding-top:60px}
+body{margin:0;background:var(--bg);color:var(--ink);font:500 16px/1.45 "IBM Plex Sans Condensed","Noto Sans TC",sans-serif;overflow-x:clip}
+header{background:var(--rail);display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 16px}
+h1{font:700 24px/1.05 "IBM Plex Sans Condensed","Noto Sans TC",sans-serif;margin:0 auto 0 0}
+h2{font-size:16px;margin:0 0 4px}
+button,select,input,textarea{font:inherit;color:inherit}
+button,select{min-height:44px;padding:0 14px;border:1px solid light-dark(#7d8f95,#56666c);border-radius:4px;background:var(--bg);cursor:pointer;max-width:100%}
+button:hover,select:hover{border-color:var(--ink)}
+:focus-visible{outline:3px solid var(--mark);outline-offset:1px}
+input[type=range]{accent-color:var(--mark);flex:1 1 90px;height:44px;margin:0}
+.wrap{max-width:1500px;margin:auto}
+.view{position:sticky;top:0;z-index:2;background:var(--bg);padding:12px 16px 8px;border-bottom:1px solid var(--line)}
+.film{position:relative;background:var(--film);border-radius:4px;padding:6px;margin:auto;width:min(100%,calc(27vh*16/9))}
+.film canvas{display:block;width:100%;aspect-ratio:16/9;touch-action:none;cursor:crosshair}
+.dot{position:absolute;width:22px;height:22px;margin:-11px;border:3px solid #ff6a1f;border-radius:50%;box-shadow:0 0 0 1px #000,inset 0 0 0 1px #000;pointer-events:none}
+.say{margin:6px 0 0;min-height:23px}
+.say b{font-family:"IBM Plex Mono",monospace;font-weight:600;overflow-wrap:anywhere}
+.quiet{color:var(--soft);font-size:15px}
+#pixel{font-family:"IBM Plex Mono","Noto Sans TC",monospace;font-size:14px;margin:2px 0 0;overflow-wrap:anywhere;min-height:20px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.pick{display:flex}
+.pick button{border-radius:0;margin-left:-1px;padding:0 10px}
+.pick button:first-child{border-radius:4px 0 0 4px;margin:0}.pick button:last-child{border-radius:0 4px 4px 0}
+[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+#hitNow{min-width:4.2em}
+.set{padding:8px 16px}
+output{font-family:"IBM Plex Mono",monospace;font-size:14px;min-width:4.5em;text-align:right}
+#values label{display:flex;gap:8px;align-items:center;width:100%}
+#values code{min-width:7em}
+input[type=number]{width:6.5em;min-height:44px;font-size:16px;padding:0 8px;border:1px solid light-dark(#7d8f95,#56666c);border-radius:4px;background:var(--bg)}
+input[type=checkbox]{width:24px;height:24px;accent-color:var(--mark)}
+code,.code{font-family:"IBM Plex Mono",monospace}
+.code{list-style:none;margin:0;padding:0 0 24px;font-size:14px;line-height:1.4}
+.code li{border-bottom:1px solid var(--line)}
+.ln{display:grid;grid-template-columns:96px 2.2em minmax(0,1fr);gap:8px;align-items:center;width:100%;min-height:26px;padding:1px 16px;text-align:left;border:0;border-radius:0;background:none;font:inherit;cursor:default}
+button.ln{min-height:62px;padding-block:4px;cursor:pointer}
+button.ln:hover{background:light-dark(#f1f5f6,#182024)}
+button.ln[aria-pressed=true]{background:var(--pick);color:inherit;box-shadow:inset 6px 0 var(--mark)}
+.ln canvas{display:block;width:96px;height:54px;background:var(--film);border-radius:2px}
+.ln .n{color:var(--soft);text-align:right;font-size:13px}
+.ln pre{margin:0;font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;padding-left:1em;text-indent:-1em}
+.ln small{display:block;font:500 13px/1.3 "IBM Plex Sans Condensed","Noto Sans TC",sans-serif;color:var(--soft);padding-left:1em}
+.wrong .n,.wrong small{color:var(--bad);font-weight:700}
+.k{color:var(--word);font-weight:600}.c{color:var(--soft)}.d{color:var(--num)}
+textarea{display:block;width:100%;height:60vh;min-height:260px;font:16px/1.4 "IBM Plex Mono",monospace;padding:12px;border:1px solid light-dark(#7d8f95,#56666c);border-radius:4px;background:var(--bg);white-space:pre;overflow:auto;resize:vertical}
+.alert{margin:8px 16px;padding:12px 14px;background:light-dark(#ffe9ee,#3a1620);border-radius:4px}
+.alert p{margin:0 0 6px}.alert p:last-child{margin:0}
+.toast{margin:8px 16px;padding:12px 14px;background:var(--pick);border-radius:4px}
+.toast textarea{height:88px;min-height:0;white-space:pre-wrap;overflow-wrap:anywhere;margin-top:8px}
+footer{background:var(--rail);padding:20px 16px 32px}
+footer .wrap{display:grid;gap:20px;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))}
+footer p{margin:0 0 4px;max-width:65ch}
+@media (max-width:480px){.ln{grid-template-columns:84px 1.6em minmax(0,1fr);padding-inline:12px}.ln canvas{width:84px;height:47px}button.ln{min-height:55px}.code{font-size:13px}}
+@media (min-width:820px),(orientation:landscape) and (max-height:500px){
+.bench{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);align-items:start}
+.view{grid-column:2;grid-row:1;border:0;max-height:100vh;overflow:auto}.film{width:100%}
+.side{grid-column:1;grid-row:1}
+}
+@media (min-width:820px){.code{font-size:15px}.view{padding:16px 16px 16px 24px}}
+</style>
+</head>
+<body>
+<header>
+<h1>glsl-xray</h1>
+<select id="example"></select>
+<button id="edit" type="button" data-t="edit"></button>
+<button id="share" type="button" data-t="share"></button>
+<button id="lang" type="button" data-t="lang"></button>
+</header>
+<main class="wrap bench">
+<section class="view" id="view">
+<div class="film"><canvas id="big" width="480" height="270"></canvas><span class="dot" id="dot" hidden></span></div>
+<p class="say" id="say" aria-live="polite"></p>
+<p id="pixel"></p>
+<div class="row" id="names"></div>
+<div class="row" id="runs" hidden><label for="hit" data-t="whichRun"></label><input id="hit" type="range" min="1" max="2" step="1" value="1"><output id="hitNow" for="hit"></output><button id="lastRun" type="button" data-t="last"></button></div>
+<div class="row"><div class="pick" id="colour" role="group"><button type="button" data-view="fit" data-t="fit"></button><button type="button" data-view="raw" data-t="raw"></button><button type="button" data-view="runs" data-t="runs"></button></div><button id="final" type="button" data-t="final"></button></div>
+</section>
+<div class="side">
+<div class="toast" id="toast" role="status" hidden></div>
+<div class="alert" id="alert" role="alert" hidden></div>
+<div class="set row" id="clock"><button id="play" type="button"></button><input id="time" type="range" min="0" max="60" step="0.01" value="0"><output id="now" for="time"></output></div>
+<div class="set" id="values" hidden></div>
+<form class="set" id="editor" hidden><textarea id="source" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea><div class="row" style="margin-top:8px"><button type="submit" data-t="run"></button><button id="cancel" type="button" data-t="cancel"></button></div></form>
+<ol class="code" id="code"></ol>
+</div>
+</main>
+<footer><div class="wrap">
+<div><h2 data-t="legend"></h2><p data-t="striped"></p><p data-t="magenta"></p><p data-t="signed"></p><p data-t="channels"></p></div>
+<div><h2 data-t="scopeTitle"></h2><p data-t="scope"></p><p data-t="local"></p></div>
+</div></footer>
+<script>/* APP */</script>
+</body>
+</html>
