@@ -61,6 +61,17 @@ void mainImage(out vec4 c, in vec2 p) {
   assert.ok(r.shader!.skipped.some((s) => s.type === 'sampler2D' && s.line === 2));
 });
 
+test('textures that are declared and never read do not use up the units', async () => {
+  const picture = small(8, 8);
+  const unused = Array.from({ length: 70 }, (_, i) => `uniform sampler2D u_spare${i};`).join('\n');
+  await expect(`precision highp float;\n${unused}
+uniform sampler2D u_photo;
+void main() {
+  vec4 v = texture2D(u_photo, gl_FragCoord.xy / 8.0);
+  gl_FragColor = v;
+}`, { u_photo: picture }, 74, 'v', (x, y) => texel(picture, x, y));
+});
+
 test('WebGL1 texture2D, also with a picture WebGL1 may not repeat', async () => {
   const source = `precision highp float;
 uniform sampler2D u_photo;
