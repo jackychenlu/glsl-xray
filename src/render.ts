@@ -203,15 +203,18 @@ export class Renderer {
     const { textures, prefix } = shader;
     if (!textures.length) return;
     const sizes = new Float32Array(12);
-    textures.forEach(({ name }, unit) => {
+    let unit = 0;
+    for (const { name } of textures) {
       const picture = this.pictures.get(name)!;
-      gl.activeTexture(gl.TEXTURE0 + unit);
-      this.#upload(gl, picture, shader.dialect === 'es1');
-      const where = gl.getUniformLocation(program, name) ?? gl.getUniformLocation(program, `${prefix}_u_${name}`);
-      if (where) gl.uniform1i(where, unit);
       const channel = shader.dialect === 'shadertoy' ? /^iChannel(\d)$/.exec(name) : null;
       if (channel) sizes.set([picture.width, picture.height, 1], Number(channel[1]) * 3);
-    });
+      const where = gl.getUniformLocation(program, name) ?? gl.getUniformLocation(program, `${prefix}_u_${name}`);
+      // There are few units, 16 on many devices. A texture that is declared and never read takes none.
+      if (!where) continue;
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      this.#upload(gl, picture, shader.dialect === 'es1');
+      gl.uniform1i(where, unit++);
+    }
     // Everything else here works on the first unit.
     gl.activeTexture(gl.TEXTURE0);
     const resolution = gl.getUniformLocation(program, 'iChannelResolution[0]');
