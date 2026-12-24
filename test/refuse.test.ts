@@ -12,8 +12,8 @@ const ES3 = '#version 300 es\nprecision highp float;\n';
 const ES1 = 'precision highp float;\n';
 
 const REFUSED: [string, number, string][] = [
-  [`${TOY}c = texture(iChannel0, p); }`, 2, 'texture'],
-  [`${ES3}uniform sampler2D map;\nout vec4 c;\nvoid main() { c = texture(map, vec2(0)); }`, 3, 'texture'],
+  [`${ES1}uniform samplerCube sky;\nvoid main() { gl_FragColor = textureCube(sky, vec3(1.0)); }`, 2, 'texture'],
+  [`${ES3}uniform sampler2D maps[2];\nout vec4 c;\nvoid main() { c = texture(maps[0], vec2(0)); }`, 3, 'texture'],
   [`${ES1}uniform mat4 view;\nvoid main() { gl_FragColor = view[0]; }`, 2, 'uniform-type'],
   [`${ES1}uniform float list[3];\nvoid main() { gl_FragColor = vec4(list[0]); }`, 2, 'uniform-type'],
   [`${ES3}uniform Block { vec4 a; };\nout vec4 c;\nvoid main() { c = a; }`, 3, 'uniform-block'],

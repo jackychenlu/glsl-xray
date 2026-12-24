@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>glsl-xray</title>
-<meta name="description" content="glsl-xray is a shader viewer. Paste a GLSL fragment shader and every line shows a small picture of the value it holds. Pick a line for a large view, step through loop runs, read exact pixel numbers, spot NaN. It looks like films clipped to a white light box, with ten example shaders. Also: shader debugger, Shadertoy line preview.">
+<meta name="description" content="glsl-xray is a shader viewer. Paste a GLSL fragment shader and every line shows a small picture of the value it holds. Pick a line for a large view, step through loop runs, read exact pixel numbers, spot NaN. It looks like films clipped to a white light box, with eleven example shaders and pictures for its textures. Also: shader debugger, Shadertoy line preview.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans+Condensed:wght@500;700&family=Noto+Sans+TC:wght@400;700&display=swap">
 <style>
@@ -40,6 +40,7 @@ input[type=range]{accent-color:var(--mark);flex:1 1 90px;height:44px;margin:0}
 output{font-family:"IBM Plex Mono",monospace;font-size:14px;min-width:4.5em;text-align:right}
 #values label{display:flex;gap:8px;align-items:center;width:100%}
 #values code{min-width:7em}
+#pictures .row{margin-bottom:8px}#pictures code{min-width:7em}#pictures select{flex:0 1 auto}#pictures p{margin:0}
 input[type=number]{width:6.5em;min-height:44px;font-size:16px;padding:0 8px;border:1px solid light-dark(#7d8f95,#56666c);border-radius:4px;background:var(--bg)}
 input[type=checkbox]{width:24px;height:24px;accent-color:var(--mark)}
 code,.code{font-family:"IBM Plex Mono",monospace}
@@ -94,6 +95,7 @@ footer p{margin:0 0 4px;max-width:65ch}
 <div class="alert" id="alert" role="alert" hidden></div>
 <div class="set row" id="clock"><button id="play" type="button"></button><input id="time" type="range" min="0" max="60" step="0.01" value="0"><output id="now" for="time"></output></div>
 <div class="set" id="values" hidden></div>
+<div class="set" id="pictures" hidden></div>
 <form class="set" id="editor" hidden><textarea id="source" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea><div class="row" style="margin-top:8px"><button type="submit" data-t="run"></button><button id="cancel" type="button" data-t="cancel"></button></div></form>
 <ol class="code" id="code"></ol>
 </div>

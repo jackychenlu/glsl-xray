@@ -1,5 +1,11 @@
+import type { BuiltIn } from './pictures.ts';
+
 /** Every shader here was written for this project. */
-export interface Example { id: string; en: string; zh: string; source: string }
+export interface Example {
+  id: string; en: string; zh: string; source: string;
+  /** Textures that don't start with the usual picture. */
+  pictures?: Record<string, BuiltIn>;
+}
 
 export const EXAMPLES: Example[] = [
   {
@@ -302,5 +308,24 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
   fragColor = vec4(col, 1.0);
 }
 `,
+  },
+  {
+    id: 'frost', en: 'Frosted glass: a picture bent by noise', zh: '毛玻璃：用雜訊折彎一張圖',
+    source: `// Two pictures: iChannel0 is noise, iChannel1 is the one behind the glass. Change them above this code.
+void mainImage(out vec4 fragColor, in vec2 fragCoord) {
+  vec2 uv = fragCoord / iResolution.xy;
+  vec2 wide = uv * vec2(iResolution.x / iResolution.y, 1.0);
+
+  vec2 grain = texture(iChannel0, wide * 0.25).xy - 0.5;
+  float pane = smoothstep(0.30, 0.31, abs(uv.x - 0.5));
+  vec2 bent = wide + grain * 0.12 * (1.0 - pane);
+
+  vec3 behind = texture(iChannel1, bent + iTime * 0.02).rgb;
+  float light = 0.85 + 0.5 * grain.x;
+  vec3 col = mix(behind * light + 0.10, behind, pane);
+  fragColor = vec4(col, 1.0);
+}
+`,
+    pictures: { iChannel1: 'stones' },
   },
 ];

@@ -3,7 +3,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { EXAMPLES } from '../src/examples.ts';
-import { SHADERTOY_UNIFORMS } from '../src/instrument.ts';
+import { CHANNEL_UNIFORMS, SHADERTOY_UNIFORMS } from '../src/instrument.ts';
+import { builtIn, type BuiltIn } from '../src/pictures.ts';
 import type { Capture } from '../src/render.ts';
 import { CLOCK, makeContext, renderer } from './gpu.ts';
 
@@ -42,7 +43,7 @@ function shell(source: string, finish: string): string {
   return `#version 300 es
 precision highp float; precision highp int;
 layout(location = 0) out vec4 T_out; vec4 color;
-${WIDEN}${toy ? SHADERTOY_UNIFORMS : ''}
+${WIDEN}${toy ? SHADERTOY_UNIFORMS + CHANNEL_UNIFORMS : ''}
 ${body}
 void main() { ${toy ? 'mainImage(color, gl_FragCoord.xy)' : 'user_()'}; ${finish} }`;
 }
@@ -52,6 +53,17 @@ const texture = gl.createTexture();
 gl.bindTexture(gl.TEXTURE_2D, texture);
 gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, W, H);
 const fbo = gl.createFramebuffer();
+
+const PICTURES: Record<string, BuiltIn> = { iChannel0: 'noise', iChannel1: 'stones' };
+Object.values(PICTURES).forEach((id, unit) => {
+  const p = builtIn(id);
+  gl.activeTexture(gl.TEXTURE1 + unit);
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, p.width, p.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, p.data);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+});
+gl.activeTexture(gl.TEXTURE0);
 
 function draw(fragment: string, hit: number): Float32Array {
   const program = gl.createProgram()!;
@@ -75,6 +87,7 @@ out vec2 vUv; void main() { vec2 p = vec2(gl_VertexID == 1 ? 3 : -1, gl_VertexID
   gl.uniform1f(at('zoom'), VALUES.zoom[0]);
   gl.uniform1f(at('glow'), VALUES.glow[0]);
   gl.uniform1i(at('K_'), hit);
+  Object.keys(PICTURES).forEach((name, unit) => gl.uniform1i(at(name), 1 + unit));
   gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
   gl.viewport(0, 0, W, H);
@@ -100,6 +113,7 @@ test('the checking context can hold float pixels', () => assert.ok(extension));
 for (const example of EXAMPLES) {
   test(`every line of "${example.id}" shows what it held`, async () => {
     const shader = await ours.load(example.source);
+    for (const name of ours.pictures.keys()) ours.pictures.set(name, builtIn(PICTURES[name]));
     const lines = example.source.split('\n');
     const covered = new Set<number>();
     let entry = 0;

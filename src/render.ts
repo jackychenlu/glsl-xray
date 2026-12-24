@@ -1,5 +1,6 @@
 import { CompileError, ProbeError, Unsupported, type CompileMessage } from './errors.ts';
-import { instrument, SHADERTOY_UNIFORMS, type Instrumented, type Input } from './instrument.ts';
+import { CHANNEL_UNIFORMS, instrument, SHADERTOY_UNIFORMS, usesChannels, type Instrumented, type Input } from './instrument.ts';
+import { builtIn, firstGuess, type Picture } from './pictures.ts';
 
 export type GL = WebGL2RenderingContext;
 /** Makes a drawing context. Tests pass one that runs without a browser. */
@@ -44,6 +45,10 @@ export class Renderer {
   #probe: WebGLProgram | null = null;
   #plain: { gl: WebGLRenderingContext; program: WebGLProgram } | null = null;
   #queue: Promise<unknown> = Promise.resolve();
+  /** What each texture shows, by its name in the shader. */
+  pictures = new Map<string, Picture>();
+  /** One GL texture for each picture, in each of the two contexts. */
+  #uploads = new Map<unknown, Map<Picture, WebGLTexture>>();
   #targets = new Map<string, { fbo: WebGLFramebuffer; textures: WebGLTexture[] }>();
 
   constructor(make: MakeContext) {
@@ -96,6 +101,7 @@ export class Renderer {
       throw e;
     }
     this.shader = shader;
+    this.pictures = new Map(shader.textures.map((t) => [t.name, builtIn(firstGuess(t.name))]));
     return shader;
   }
 
@@ -129,6 +135,7 @@ export class Renderer {
     gl.viewport(0, 0, width, height);
     gl.useProgram(this.#probe);
     setUniforms(gl, this.#probe, shader, width, height, clock, values);
+    this.#bind(gl, this.#probe, shader, clock);
     gl.uniform1i(gl.getUniformLocation(this.#probe, `${shader.prefix}_line`), probe);
     gl.uniform1ui(gl.getUniformLocation(this.#probe, `${shader.prefix}_hit`), hit);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -157,6 +164,7 @@ export class Renderer {
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.useProgram(program);
     setUniforms(gl as GL, program, this.shader, width, height, clock, values);
+    this.#bind(gl as GL, program, this.shader, clock);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     const pixels = new Uint8Array(width * height * 4);
     gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
@@ -190,6 +198,54 @@ export class Renderer {
     return { same: share <= 0.005, worst, share };
   }
 
+  /** Puts each picture on its own unit and points the shader at it. */
+  #bind(gl: GL, program: WebGLProgram, shader: Instrumented, clock: Clock) {
+    const { textures, prefix } = shader;
+    if (!textures.length) return;
+    const sizes = new Float32Array(12);
+    textures.forEach(({ name }, unit) => {
+      const picture = this.pictures.get(name)!;
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      this.#upload(gl, picture, shader.dialect === 'es1');
+      const where = gl.getUniformLocation(program, name) ?? gl.getUniformLocation(program, `${prefix}_u_${name}`);
+      if (where) gl.uniform1i(where, unit);
+      const channel = shader.dialect === 'shadertoy' ? /^iChannel(\d)$/.exec(name) : null;
+      if (channel) sizes.set([picture.width, picture.height, 1], Number(channel[1]) * 3);
+    });
+    // Everything else here works on the first unit.
+    gl.activeTexture(gl.TEXTURE0);
+    const resolution = gl.getUniformLocation(program, 'iChannelResolution[0]');
+    if (resolution) gl.uniform3fv(resolution, sizes);
+    const time = gl.getUniformLocation(program, 'iChannelTime[0]');
+    if (time) gl.uniform1fv(time, new Float32Array(4).fill(clock.time));
+  }
+
+  #upload(gl: GL, picture: Picture, old: boolean) {
+    let mine = this.#uploads.get(gl);
+    if (!mine) this.#uploads.set(gl, mine = new Map());
+    const even = [picture.width, picture.height].every((n) => (n & (n - 1)) === 0);
+    let texture = mine.get(picture);
+    if (!texture) {
+      // Pictures come and go as people try files. Nothing refers to the old ones any more.
+      for (const [other, gone] of mine) {
+        if (![...this.pictures.values()].includes(other)) { gl.deleteTexture(gone); mine.delete(other); }
+      }
+      texture = gl.createTexture()!;
+      mine.set(picture, texture);
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, picture.width, picture.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, picture.data);
+      if (even || 'drawBuffers' in gl) gl.generateMipmap(gl.TEXTURE_2D);
+    } else {
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+    }
+    // WebGL1 can only repeat and shrink pictures whose sides are powers of two. A shader written for it
+    // has to look the same here, also in the WebGL2 context that takes it apart.
+    const free = !old || even;
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, free ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    for (const side of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, side, free ? gl.REPEAT : gl.CLAMP_TO_EDGE);
+  }
+
   #target(width: number, height: number) {
     const key = `${width}x${height}`;
     const found = this.#targets.get(key);
@@ -221,7 +277,7 @@ function toyShell(source: string): string {
   return `#version 300 es
 precision highp float;
 precision highp int;
-${SHADERTOY_UNIFORMS}out vec4 xr_final;
+${SHADERTOY_UNIFORMS}${usesChannels(source) ? CHANNEL_UNIFORMS : ''}out vec4 xr_final;
 #line 1
 ${source.replace(/^(\s*)#\s*version[^\n]*/, '$1')}
 void main() {

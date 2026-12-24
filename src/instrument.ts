@@ -27,6 +27,8 @@ export interface Instrumented {
   skipped: Skipped[];
   uniforms: Input[];
   varyings: Input[];
+  /** Every flat picture the shader reads: `iChannel0`, or a sampler2D of its own. */
+  textures: Input[];
   /** True when a `discard` was turned into an early exit, so what ran before it can still be shown. */
   discards: boolean;
 }
@@ -41,6 +43,16 @@ uniform int iFrame;
 uniform vec4 iMouse;
 uniform vec4 iDate;
 `;
+
+/** Declared only when a shader names one, so that others can use these words as they like. */
+export const CHANNEL_UNIFORMS = `uniform sampler2D iChannel0;
+uniform sampler2D iChannel1;
+uniform sampler2D iChannel2;
+uniform sampler2D iChannel3;
+uniform vec3 iChannelResolution[4];
+uniform float iChannelTime[4];
+`;
+export const usesChannels = (source: string) => /\biChannel(?:[0-3]|Time|Resolution)\b/.test(source);
 
 interface Type { base: string; dims: number }
 type Scope = Map<string, { type: Type } | { struct: Map<string, Type> }>;
@@ -118,6 +130,8 @@ class Instrumenter {
   skipped: Skipped[] = [];
   uniforms: Input[] = [];
   varyings: Input[] = [];
+  textures: Input[] = [];
+  channels = false;
   output: { name: string; type: string } | null = null;
   globals: string[] = [];
   returns: { text: string; type: Type } | null = null;
@@ -157,10 +171,15 @@ class Instrumenter {
         if (current !== this.entry) this.helperDiscard = true;
       }
       if (this.dialect === 'es1' && NEW_WORDS.has(text)) this.renames.set(text, `${this.x}_u_${text}`);
-      if (/^iChannel(?:\d|Time$|Resolution$)/.test(text)) throw new Unsupported('texture', line, text);
+      if (this.dialect === 'shadertoy' && usesChannels(text)) {
+        this.channels = true;
+        if (/\d$/.test(text) && !this.textures.some((t) => t.name === text)) this.textures.push({ name: text, type: 'sampler2D', line });
+      }
       if (/^gl_(?:PointCoord|FragDepthEXT|FragData|MaxDrawBuffers)$/.test(text)) throw new Unsupported('builtin', line, text);
     }
     if (this.dialect === 'es1') {
+      this.renames.set('texture2D', 'texture');
+      this.renames.set('texture2DProj', 'textureProj');
       this.renames.set('gl_FragColor', `${this.x}_col`);
       this.output = { name: 'gl_FragColor', type: 'vec4' };
       this.scopes[0].set('gl_FragColor', { type: { base: 'vec4', dims: 0 } });
@@ -174,6 +193,11 @@ class Instrumenter {
       for (const m of SHADERTOY_UNIFORMS.matchAll(/uniform (\w+) (\w+);/g)) {
         this.uniforms.push({ type: m[1], name: m[2], line: 0 });
         this.scopes[0].set(m[2], { type: { base: m[1], dims: 0 } });
+      }
+      if (this.channels) {
+        for (const m of CHANNEL_UNIFORMS.matchAll(/uniform (\w+) (\w+)(\[4\])?;/g)) {
+          this.scopes[0].set(m[2], { type: { base: m[1], dims: m[3] ? 1 : 0 } });
+        }
       }
     }
     const body: string[] = [];
@@ -193,7 +217,7 @@ class Instrumenter {
     this.probes.unshift({ id: 0, line: 0, label: '', type: this.output?.type ?? 'vec4', kind: 'final', screen: true });
 
     const code = `#version 300 es
-${this.helpers()}${this.dialect === 'shadertoy' ? `precision highp float;\nprecision highp int;\n${SHADERTOY_UNIFORMS}` : ''}
+${this.helpers()}${this.dialect === 'shadertoy' ? `precision highp float;\nprecision highp int;\n${SHADERTOY_UNIFORMS}${this.channels ? CHANNEL_UNIFORMS : ''}` : ''}
 ${body.join('\n')}
 void main() {
   ${x}_v = uvec4(0u); ${x}_n = 0u; ${x}_got = 0u; ${x}_dead = false;
@@ -206,7 +230,7 @@ void main() {
 `;
     return {
       dialect: this.dialect, code, prefix: x, probes: this.probes, skipped: this.skipped, uniforms: this.uniforms,
-      varyings: this.varyings, discards: this.discards,
+      varyings: this.varyings, textures: this.textures, discards: this.discards,
     };
   }
 
@@ -389,7 +413,12 @@ bool ${x}_dead;
       this.declare(name, full);
       const input = { name, type: full.base, line: nameLine };
       if (has('uniform')) {
-        if (/sampler/.test(full.base)) throw new Unsupported('texture', nameLine, name);
+        if (/sampler/.test(full.base)) {
+          if (full.dims || full.base !== 'sampler2D') throw new Unsupported('texture', nameLine, `${full.base}${'[]'.repeat(full.dims)} ${name}`);
+          this.textures.push(input);
+          parts.push(`uniform ${precision} ${named};`);
+          continue;
+        }
         if (full.dims || !VALUE_TYPE.test(full.base)) throw new Unsupported('uniform-type', nameLine, `${full.base}${'[]'.repeat(full.dims)} ${name}`);
         this.uniforms.push(input);
         parts.push(`uniform ${precision} ${named};`);

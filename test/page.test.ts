@@ -24,7 +24,8 @@ async function page({ hash = '', language = 'en' } = {}): Promise<Page> {
         if (kind !== '2d') return createGL(8, 8, {}, { contextType: kind } as never);
         return {
           createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
-          putImageData: (image: any) => { pictures.set(this, image.data); }, clearRect: () => pictures.delete(this),
+          putImageData: (image: any) => { pictures.set(this, image.data); }, clearRect: () => pictures.delete(this), drawImage() {},
+          getImageData: (_x: number, _y: number, w: number, h: number) => ({ data: Uint8ClampedArray.from({ length: w * h * 4 }, (_, i) => [i < w * 4 ? 0 : 255, 0, i < w * 4 ? 255 : 0, 255][i % 4]) }),
         };
       };
       for (const name of ['CompressionStream', 'DecompressionStream', 'TextEncoder', 'TextDecoder', 'Blob', 'Uint8Array', 'Uint32Array', 'Float32Array', 'Int32Array', 'ArrayBuffer']) {
@@ -138,10 +139,12 @@ test('sliders for the values a shader asks for change the pictures', async () =>
 
 test('shaders with trouble show the reason and no pictures', async () => {
   const p = await page();
-  await type(p, 'void mainImage(out vec4 c, in vec2 p) {\n  c = texture(iChannel0, p);\n}');
-  assert.match(p.$('alert').textContent, /can.t be taken apart.*Line 2: It reads a texture/);
+  await type(p, 'precision highp float;\nuniform samplerCube sky;\nvoid main() { gl_FragColor = textureCube(sky, vec3(1.0)); }');
+  assert.match(p.$('alert').textContent, /can.t be taken apart.*Line 2: It reads “samplerCube sky”/);
   assert.equal(p.$('code').querySelectorAll('canvas').length, 0);
-  assert.ok(p.$('code').querySelector('.wrong').textContent.includes('iChannel0'));
+  assert.ok(p.$('code').querySelector('.wrong').textContent.includes('samplerCube'));
+  await type(p, 'void mainImage(out vec4 c, in vec2 p) {\n  c = texture(iChannel0, vec3(1.0));\n}');
+  assert.match(p.$('alert').textContent, /always a flat picture/);
   await type(p, 'void mainImage(out vec4 c, in vec2 p) {\n  c = vec4(nope);\n}');
   assert.match(p.$('alert').textContent, /doesn.t compile.*Line 2: 'nope'/);
   await type(p, 'precision highp float;\nout vec4 c;\nvoid main() { c = vec4(1); }');
@@ -169,6 +172,41 @@ test('a shared link opens the same shader, and so does a pasted code', async () 
   assert.ok(other.$('code').textContent.includes('ramp(bands)'));
   await type(other, 'glsl-xray:AAAA');
   assert.match(other.$('toast').textContent, /damaged/);
+});
+
+test('pictures: pick a built-in one, use a file, and share only what can be shared', async () => {
+  const p = await page();
+  await choose(p, 'frost');
+  const selects = () => [...p.$('pictures').querySelectorAll('select')] as any[];
+  assert.deepEqual(selects().map((s) => s.value), ['noise', 'stones']);
+  press(p, rowOf(p, 'vec3 behind'));
+  await until(() => p.$('say').textContent.startsWith('behind'), 'behind');
+  const before = p.pictures.get(p.$('big'))!.slice();
+  selects()[1].value = 'uv';
+  selects()[1].dispatchEvent(new p.window.Event('change'));
+  await until(() => p.pictures.get(p.$('big'))!.some((v: number, i: number) => v !== before[i]), 'another picture');
+  assert.ok(p.$('alert').hidden);
+
+  // jsdom can't read picture files, so this one is handed over ready made: red, top row blue.
+  p.window.createImageBitmap = async () => ({ width: 4, height: 4 });
+  const file = p.$('pictures').querySelector('input[type=file]');
+  Object.defineProperty(file, 'files', { value: [{ name: 'me.png' }] });
+  file.dispatchEvent(new p.window.Event('change'));
+  await until(() => /me\.png/.test(p.$('pictures').textContent), 'own picture');
+  assert.match(p.$('pictures').textContent, /stays in this browser/);
+  press(p, rowOf(p, 'vec2 grain'));
+  await until(() => /^grain/.test(p.$('say').textContent) && /0\.5/.test(p.$('say').textContent), 'grain');
+
+  press(p, p.$('share'));
+  await until(() => p.copied.length > 0, 'copied');
+  assert.match(p.copied[0], /&t=iChannel1\.uv$/);
+  const other = await page({ hash: new URL(p.copied[0]).hash });
+  assert.deepEqual([...other.$('pictures').querySelectorAll('select')].map((s: any) => s.value), ['noise', 'uv']);
+  p.window.createImageBitmap = async () => { throw new Error('no'); };
+  const again = p.$('pictures').querySelector('input[type=file]');
+  Object.defineProperty(again, 'files', { value: [{ name: 'notes.txt' }] });
+  again.dispatchEvent(new p.window.Event('change'));
+  await until(() => /can.t be opened as a picture/.test(p.$('toast').textContent), 'bad file');
 });
 
 test('Chinese, and every label filled in', async () => {
