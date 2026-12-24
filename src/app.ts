@@ -4,8 +4,9 @@ import { EXAMPLES } from './examples.ts';
 import { WORDS, type Words } from './i18n.ts';
 import type { Probe } from './instrument.ts';
 import { stripComments } from './lex.ts';
+import { BUILT_IN, builtIn, firstGuess, fitted, isBuiltIn, upright } from './pictures.ts';
 import { automatic, Renderer, size, type Capture, type Clock, type Values } from './render.ts';
-import { fromShared, toCode, toHash } from './share.ts';
+import { fromShared, sharedPictures, toCode, toHash } from './share.ts';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const SMALL = [144, 81] as const;
@@ -32,6 +33,8 @@ let view: View = 'fit';
 /** Which run to show, for each probe that isn't on its last one. */
 let hits = new Map<number, number>();
 let values: Values = {};
+/** What each texture shows: a built-in picture by name, or `file:` and the name of the person's own. */
+let chosen: Record<string, string> = {};
 let playing = false;
 let time = 0;
 let frame = 0;
@@ -76,11 +79,12 @@ function makeContext(kind: 'webgl' | 'webgl2') {
   return canvas.getContext(kind, { antialias: false, depth: false, powerPreference: 'high-performance' }) as WebGL2RenderingContext | null;
 }
 
-async function load(text: string, from = '') {
+async function load(text: string, from = '', pictures: Record<string, string> = {}) {
   const mine = ++loading;
   source = text;
   example = from;
-  try { localStorage.setItem(SAVED, JSON.stringify({ source, example })); } catch { /* Private windows can refuse. */ }
+  chosen = {};
+  save(pictures);
   problem = null;
   differs = 0;
   trusted = false;
@@ -96,11 +100,46 @@ async function load(text: string, from = '') {
     values = Object.fromEntries(shader.uniforms.filter((u) => !automatic(u)).map((u) => [
       u.name, Array.from({ length: size(u.type) }, () => (/^(?:float|vec)/.test(u.type) ? 0.5 : 1)),
     ]));
+    const wanted = { ...EXAMPLES.find((x) => x.id === from)?.pictures, ...pictures };
+    for (const { name } of shader.textures) {
+      const id = Object.hasOwn(wanted, name) && isBuiltIn(wanted[name]) ? wanted[name] : firstGuess(name);
+      chosen[name] = id;
+      renderer.pictures.set(name, builtIn(id));
+    }
     check();
   } catch (e) {
     if (mine !== loading) return;
     problem = e;
   }
+  dirty();
+  refresh();
+}
+
+/** Only the built-in ones. A file can't be saved or sent by its name. */
+const named = () => Object.fromEntries(Object.entries(chosen).filter(([, id]) => isBuiltIn(id)));
+
+function save(pictures = named()) {
+  try { localStorage.setItem(SAVED, JSON.stringify({ source, example, pictures })); } catch { /* Private windows can refuse. */ }
+}
+
+async function usePicture(name: string, file: File) {
+  const mine = loading;
+  try {
+    const bitmap = await createImageBitmap(file);
+    const [w, h] = fitted(bitmap.width, bitmap.height);
+    const canvas = el('canvas', { width: w, height: h });
+    const context = canvas.getContext('2d', { willReadFrequently: true })!;
+    context.drawImage(bitmap, 0, 0, w, h);
+    const picture = upright(w, h, context.getImageData(0, 0, w, h).data);
+    if (mine !== loading || !renderer?.shader) return;
+    renderer.pictures.set(name, picture);
+    chosen[name] = `file:${file.name}`;
+    toast = null;
+  } catch {
+    toast = () => words.badPicture;
+    toastCode = '';
+  }
+  save();
   dirty();
   refresh();
 }
@@ -266,7 +305,9 @@ function trouble(): { title: string; items: { line: number; text: string }[]; an
   if (problem instanceof CompileError) {
     const items = problem.messages.slice(0, 8);
     const es3 = !/^\s*#\s*version/m.test(source) && /\bvoid\s+main\s*\(/.test(source) && /\bout\s+(?:\w+\s+)?vec4\b|\btexture\s*\(/.test(source);
-    return { title: words.compile, items: es3 ? [{ line: 0, text: words.es3 }, ...items] : items };
+    const cube = /\biChannel\d/.test(source) && items.some((i) => /no matching overloaded function/.test(i.text));
+    const hint = es3 ? words.es3 : cube ? words.cube : '';
+    return { title: words.compile, items: hint ? [{ line: 0, text: hint }, ...items] : items };
   }
   if (problem instanceof Unsupported) return { title: words.refuse, items: [{ line: problem.line, text: words.why[problem.code](problem.detail) }] };
   if (problem instanceof ProbeError) return { title: words.probe, items: [{ line: 0, text: problem.message }] };
@@ -309,6 +350,7 @@ function refresh() {
   }
   listCode(on, badLines);
   listValues(on);
+  listPictures(on);
   select_(picked);
   readPixel();
   showToast();
@@ -378,6 +420,38 @@ function listValues(on: boolean) {
   })));
 }
 
+function listPictures(on: boolean) {
+  const textures = on ? renderer!.shader!.textures : [];
+  $('pictures').hidden = !textures.length;
+  $('pictures').replaceChildren(el('h2', {}, words.pictures), ...textures.map(({ name }) => {
+    const now = chosen[name];
+    const file = el('input', { type: 'file', accept: 'image/*', hidden: true });
+    const pick = el('select', {},
+      ...BUILT_IN.map((id) => el('option', { value: id }, words.picture[id])),
+      ...(isBuiltIn(now) ? [] : [el('option', { value: now }, now.slice(5))]),
+      el('option', { value: '' }, words.ownPicture));
+    pick.value = now;
+    pick.setAttribute('aria-label', name);
+    pick.onchange = () => {
+      const id = pick.value;
+      if (isBuiltIn(id)) {
+        chosen[name] = id;
+        renderer!.pictures.set(name, builtIn(id));
+        save();
+        dirty();
+        refresh();
+        document.querySelector<HTMLElement>(`#pictures select[aria-label="${name}"]`)?.focus();
+      } else if (!id) {
+        // Closing the file window without a choice sends no event, so go back to the truth right away.
+        pick.value = now;
+        file.click();
+      }
+    };
+    file.onchange = () => { if (file.files?.[0]) void usePicture(name, file.files[0]); };
+    return el('div', { className: 'row' }, el('code', {}, name), pick, file);
+  }), ...(textures.some(({ name }) => !isBuiltIn(chosen[name])) ? [el('p', { className: 'quiet' }, words.pictureNote)] : []));
+}
+
 let toastCode = '';
 function showToast() {
   $('toast').hidden = !toast;
@@ -414,14 +488,14 @@ async function open(text: string) {
     return false;
   }
   toast = null;
-  await load(shared ?? text);
+  await load(shared ?? text, '', shared === null ? {} : sharedPictures(text));
   return true;
 }
 
 async function share() {
   // Inside another page the address isn't this page's own.
   const framed = window.top !== window;
-  const text = framed ? await toCode(source) : location.href.replace(/#.*/, '') + (await toHash(source));
+  const text = framed ? await toCode(source, named()) : location.href.replace(/#.*/, '') + (await toHash(source, named()));
   let copied = true;
   try { await navigator.clipboard.writeText(text); } catch { copied = false; }
   toast = () => (framed ? (copied ? words.codeCopied : words.codeBy) : copied ? words.copied : words.copyBy);
@@ -439,10 +513,10 @@ function setPlaying(on: boolean) {
 
 function start() {
   $<HTMLSelectElement>('example').onchange = (e) => {
-    const chosen = EXAMPLES.find((x) => x.id === (e.target as HTMLSelectElement).value);
+    const next = EXAMPLES.find((x) => x.id === (e.target as HTMLSelectElement).value);
     toast = null;
     editing(false);
-    if (chosen) void load(chosen.source, chosen.id);
+    if (next) void load(next.source, next.id);
   };
   $('lang').onclick = () => { language = language === 'en' ? 'zh' : 'en'; words = WORDS[language]; dirty(); refresh(); };
   $('edit').onclick = () => editing(true);
@@ -490,7 +564,7 @@ async function begin() {
     const saved = JSON.parse(localStorage.getItem(SAVED) ?? 'null');
     if (typeof saved?.source === 'string') {
       const known = EXAMPLES.find((e) => e.id === saved.example);
-      await load(known?.source ?? saved.source, known?.id ?? '');
+      await load(known?.source ?? saved.source, known?.id ?? '', saved.pictures && typeof saved.pictures === 'object' ? saved.pictures : {});
       return;
     }
   } catch { /* Nothing usable was saved. */ }

@@ -12,7 +12,8 @@ A shader has no print statement, so finding a bad line usually means editing the
 - **Branches:** pixels that never got to a line are striped instead of filled with a guess.
 - **Runs:** see how many times each pixel ran a line, such as the steps of a ray marcher.
 - **Numbers:** tap a pixel for its exact values. NaN and infinity show in magenta.
-- **Links:** a shared link holds the whole shader. Nothing is uploaded.
+- **Pictures:** `iChannel0` to `3` and `sampler2D` uniforms work. Pick noise, stones, a checkerboard or coordinates, or use a picture of your own.
+- **Links:** a shared link holds the whole shader. Nothing is uploaded, and your own pictures are left out.
 
 ## Run it
 
@@ -34,8 +35,9 @@ Open `dist/index.html`. That one file is the whole tool. Only its fonts load fro
 | WebGL2 (`#version 300 es`) | Yes, with one colour output |
 | Your own number, vector and bool uniforms | Yes, with sliders |
 | `vec2` inputs with uv, tex or coord in the name | Yes, 0 to 1 across the picture |
+| Flat textures: `iChannel0` to `3`, `sampler2D` uniforms | Yes, with built-in pictures or your own |
 | Macros, `#if`, structs, arrays, `out` parameters, `switch`, `discard` | Yes |
-| Textures, buffers, matrix or array uniforms, other inputs, several outputs | No, it tells you which line |
+| Shadertoy buffers, cube maps, 3D and integer textures, arrays of textures, matrix or array uniforms, other inputs, several outputs | No, it tells you which line |
 | More than 500 values to watch | No, it tells you |
 
 Matrices, arrays and structs have no single picture, so those lines say so.
@@ -54,6 +56,7 @@ Each time a shader opens, its final picture is compared with the untouched shade
 
 - **Examples:** each line that holds a value is compared with a second shader made by plain text insertion. Lines directly in main are also compared with a shader that really stops there.
 - **Invented programs:** 60 random programs with loops and branches are written in both GLSL and JavaScript. Every line and up to 12 runs of it must match.
+- **Textures:** what a line read is compared with the picture's own bytes, in all three kinds of shader.
 - **Awkward cases:** hidden names, fall-through, `discard` inside a helper, macros, NaN and more, against answers worked out by hand.
 - **The page:** the built file runs in jsdom with real WebGL underneath.
 
@@ -61,6 +64,8 @@ Not checked: no person has tried it by hand yet, so a real graphics card, a real
 
 ## Good to know
 
+- An `iChannel` is always a flat picture here. The code can't say that it was a buffer or a cube map on Shadertoy, so set a picture that comes close.
+- Pictures from a file are shrunk to 1024 pixels on the longer side. In a WebGL1 shader, one whose sides are not powers of two can't repeat, as in any browser.
 - A line shows its value after the whole statement has finished.
 - The first line of a `for` shows its counter at the start of each round. Other changes made inside the brackets aren't shown.
 - Extra code can make a compiler round the last digits another way.
@@ -69,4 +74,4 @@ Not checked: no person has tried it by hand yet, so a real graphics card, a real
 
 ## License
 
-MIT. The ten example shaders were written for this project. The page loads IBM Plex and Noto Sans TC from Google Fonts, both under the SIL Open Font License.
+MIT. The eleven example shaders were written for this project. The page loads IBM Plex and Noto Sans TC from Google Fonts, both under the SIL Open Font License.

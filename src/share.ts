@@ -33,11 +33,25 @@ export async function unpack(packed: string): Promise<string> {
   return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
 }
 
-export const toHash = async (source: string) => `#s=${await pack(source)}`;
-export const toCode = async (source: string) => `${MARK}${await pack(source)}`;
+/** Built-in pictures travel by name: `&t=iChannel1.stones`. A picture from a file stays with the person who chose it. */
+const tail = (pictures: Record<string, string>) => {
+  const list = Object.entries(pictures).map(([name, id]) => `${name}.${id}`).join('~');
+  return list ? `&t=${list}` : '';
+};
+export const toHash = async (source: string, pictures: Record<string, string> = {}) => `#s=${await pack(source)}${tail(pictures)}`;
+export const toCode = async (source: string, pictures: Record<string, string> = {}) => `${MARK}${await pack(source)}${tail(pictures)}`;
+
+const TAIL = '(?:&t=([\\w.~]*))?';
+const match = (text: string) => new RegExp(`^(?:https?:\\S*)?#s=([\\w-]+)${TAIL}$`).exec(text.trim()) ?? new RegExp(`^${MARK}([\\w-]+)${TAIL}$`).exec(text.trim());
+
+/** The pictures a link or code asks for. Whoever uses them checks that the names exist. */
+export function sharedPictures(text: string): Record<string, string> {
+  const list = match(text)?.[2]?.split('~') ?? [];
+  return Object.fromEntries(list.map((item) => item.split('.')).filter((pair) => pair.length === 2 && pair[0] && pair[1]));
+}
 
 /** Reads a share link's hash, a whole link or a share code. Null when it is none of those. */
 export async function fromShared(text: string): Promise<string | null> {
-  const m = /^(?:https?:\S*)?#s=([\w-]+)$/.exec(text.trim()) ?? new RegExp(`^${MARK}([\\w-]+)$`).exec(text.trim());
+  const m = match(text);
   return m ? unpack(m[1]) : null;
 }
